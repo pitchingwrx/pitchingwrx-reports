@@ -3,6 +3,20 @@ import requests
 import io
 import pandas as pd
 
+# The reports API now requires a login. This tool has no user login, so it identifies itself with a service key
+# (set REPORTS_SERVICE_KEY in this app's Streamlit secrets, with the same value as the API service's REPORTS_SERVICE_KEY variable).
+try:
+    _SERVICE_KEY = st.secrets.get("REPORTS_SERVICE_KEY", "")
+except Exception:
+    _SERVICE_KEY = ""
+_requests_get, _requests_post = requests.get, requests.post
+def _with_key(kwargs):
+    if _SERVICE_KEY:
+        kwargs["headers"] = {**kwargs.get("headers", {}), "X-Service-Key": _SERVICE_KEY}
+    return kwargs
+requests.get = lambda *a, **k: _requests_get(*a, **_with_key(k))
+requests.post = lambda *a, **k: _requests_post(*a, **_with_key(k))
+
 st.set_page_config(
     page_title="PitchingWRX Reports",
     page_icon="baseball",

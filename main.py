@@ -1,10 +1,21 @@
-from fastapi import FastAPI, UploadFile, File, Form
+from fastapi import FastAPI, UploadFile, File, Form, Depends
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse, JSONResponse, Response
 import tempfile, os, io, traceback
 import pandas as pd
+from auth import require_user, require_staff, require_pitcher_access, limit_scans
 
-app = FastAPI()
+# Every route below needs a logged-in PitchingWRX user (see auth.py); /health stays open for the host's health check. The interactive API
+# docs are turned off so the endpoint list is not published to the whole internet.
+app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+
+
+# The app's existing error handling reads {"error": ...}; make login/permission refusals use that same shape (and keep "detail").
+from starlette.exceptions import HTTPException as _StarletteHTTPException
+
+@app.exception_handler(_StarletteHTTPException)
+async def _http_error(request, exc):
+    return JSONResponse({"error": exc.detail, "detail": exc.detail}, status_code=exc.status_code, headers=getattr(exc, "headers", None))
 
 # Lets pitchingwrx.html's Report Generator quick actions (and the Nutrition scan button) call
 # /ingest, /games, /generate, and /nutrition/scan directly from the browser -- without this,
@@ -27,7 +38,7 @@ app.add_middleware(
 def health():
     return {"status": "ok"}
 
-@app.post("/ingest")
+@app.post("/ingest", dependencies=[Depends(require_staff)])
 async def ingest(file: UploadFile = File(...)):
     tmp_path = None
     try:
@@ -62,7 +73,7 @@ async def ingest(file: UploadFile = File(...)):
             os.unlink(tmp_path)
 
 
-@app.get("/roster")
+@app.get("/roster", dependencies=[Depends(require_staff)])
 def roster():
     try:
         from pwrx_db import get_conn
@@ -97,7 +108,7 @@ def roster():
         return JSONResponse({"error": str(e)}, status_code=500)
 
 
-@app.get("/player_games")
+@app.get("/player_games", dependencies=[Depends(require_staff)])
 def player_games(player: str):
     try:
         from pwrx_db import get_conn
@@ -134,7 +145,7 @@ def player_games(player: str):
         return JSONResponse({"error": str(e)}, status_code=500)
 
 
-@app.get("/pitches/games")
+@app.get("/pitches/games", dependencies=[Depends(require_pitcher_access)])
 def pitches_games(pitcher_id: int = None, pitcher_name: str = None):
     """Distinct game list for one pitcher, by MLB Stats API id (rostered pro athletes) or
     by name (Trackman-uploaded amateur/remote athletes, who have no mlbPlayerId).
@@ -166,7 +177,7 @@ def pitches_games(pitcher_id: int = None, pitcher_name: str = None):
         return JSONResponse({"error": str(e)}, status_code=500)
 
 
-@app.get("/pitches/season")
+@app.get("/pitches/season", dependencies=[Depends(require_pitcher_access)])
 def pitches_season(pitcher_id: int = None, pitcher_name: str = None, through_date: str = None, from_date: str = None):
     """Full per-pitch rows for a date range -- feeds the client's existing
     aggregateArsenal()/buildArsenalRows() report-building math unchanged. Replaces
@@ -209,7 +220,7 @@ def pitches_season(pitcher_id: int = None, pitcher_name: str = None, through_dat
         return JSONResponse({"error": str(e)}, status_code=500)
 
 
-@app.post("/games")
+@app.post("/games", dependencies=[Depends(require_staff)])
 async def list_games(file: UploadFile = File(...)):
     try:
         contents = await file.read()
@@ -252,7 +263,7 @@ async def list_games(file: UploadFile = File(...)):
         return JSONResponse({"error": str(e)}, status_code=500)
 
 
-@app.post("/generate")
+@app.post("/generate", dependencies=[Depends(require_staff)])
 async def generate(
     file: UploadFile = File(...),
     game_date: str = Form(None),
@@ -307,7 +318,7 @@ async def generate(
             os.unlink(tmp_pdf)
 
 
-@app.get("/stuff_plus/score")
+@app.get("/stuff_plus/score", dependencies=[Depends(require_staff)])
 def stuff_plus_score_internal(pitcher_name: str, pitcher_throws: str):
     """Scores a pitcher already in the `pitches` table (populated via the
     existing /ingest flow) against the internally-trained MLB Stuff+ model.
@@ -326,7 +337,7 @@ def stuff_plus_score_internal(pitcher_name: str, pitcher_throws: str):
         return JSONResponse({"error": str(e)}, status_code=500)
 
 
-@app.post("/stuff_plus/score_upload")
+@app.post("/stuff_plus/score_upload", dependencies=[Depends(require_staff)])
 async def stuff_plus_score_upload(file: UploadFile = File(...), pitcher_throws: str = Form(...)):
     """Scores a directly-uploaded pitch file (TruMedia canonical column shape)
     against the model -- the path a future "bring your own pitcher data"
@@ -356,7 +367,7 @@ async def stuff_plus_score_upload(file: UploadFile = File(...), pitcher_throws: 
             os.unlink(tmp_path)
 
 
-@app.post("/generate_from_db")
+@app.post("/generate_from_db", dependencies=[Depends(require_staff)])
 async def generate_from_db(
     player_name: str = Form(...),
     game_date: str = Form(...)
@@ -396,7 +407,7 @@ async def generate_from_db(
 
 
 @app.post("/nutrition/scan")
-async def nutrition_scan(file: UploadFile = File(...), context: str = Form(None), mode: str = Form(None)):
+async def nutrition_scan(file: UploadFile = File(...), context: str = Form(None), mode: str = Form(None), principal=Depends(require_user)):
     """One endpoint for the app's 3-option 'Scan' chooser (Label / Home-Cooked Meal /
     Restaurant) -- handles a printed Nutrition Facts label (exact read), a home-cooked plate
     (visual estimate), or a restaurant meal (visual estimate, or a real menu-item match if the
@@ -406,6 +417,7 @@ async def nutrition_scan(file: UploadFile = File(...), context: str = Form(None)
     typed for the 'restaurant' option. Same IP/data boundary as /stuff_plus/score_upload -- the
     request only ever carries a photo the athlete took themselves, and the response is only
     ever the extracted/estimated numbers, never the model or the raw image."""
+    limit_scans(principal)
     try:
         contents = await file.read()
         from nutrition_scan import scan_nutrition_photo
