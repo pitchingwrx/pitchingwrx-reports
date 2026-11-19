@@ -121,10 +121,13 @@ VALID_RANGES = {
     'SpinEff':   (0,   100),
     'IndVertBrk':(-30, 30),
     'HorzBrk':   (-30, 30),
-    'RelX':      (-6,  6),
-    'RelZ':      (1,   9),
+    # TruMedia exports release position in INCHES (RelZ ~ 63-72, RelX ~ -37 to -16); extension is in feet.
+    # (These were set in feet, which flagged every pitch in every file.)
+    'RelX':      (-72, 72),
+    'RelZ':      (30,  100),
     'Extension': (3,   9),
-    'ExitVel':   (20,  130),
+    # Exit velo: a bunt, a hit-by-pitch or a check-swing dribbler is a real 5-20 mph reading, so only 0 and below are wrong.
+    'ExitVel':   (0,   130),
     'LaunchAng': (-90, 90),
 }
 
@@ -209,7 +212,7 @@ def _validate_data(df, warnings):
     """
     Run data quality checks. Returns (cleaned_df, warnings, flagged_count).
     """
-    flagged = 0
+    flagged_rows = pd.Series(False, index=df.index)   # one flag per ROW, however many columns look off
 
     # Normalize player names
     if 'fullName' in df.columns:
@@ -223,6 +226,7 @@ def _validate_data(df, warnings):
             if bad_dates:
                 warnings.append(f"WARNING: {bad_dates} rows had unparseable dates and were dropped")
                 df = df.dropna(subset=['gameDate'])
+                flagged_rows = flagged_rows.reindex(df.index, fill_value=False)
         except Exception as e:
             warnings.append(f"WARNING: Date parsing error: {e}")
 
@@ -237,7 +241,7 @@ def _validate_data(df, warnings):
                     f"WARNING: {count} rows have {col} outside valid range "
                     f"[{lo}, {hi}] -- values kept but flagged"
                 )
-                flagged += count
+                flagged_rows |= out_of_range
 
     # Check for excessive nulls in key metric columns
     key_metrics = ['Vel', 'Spin', 'IndVertBrk', 'HorzBrk']
@@ -257,7 +261,7 @@ def _validate_data(df, warnings):
         if col in df.columns:
             df[col] = pd.to_numeric(df[col].replace('-', np.nan), errors='coerce')
 
-    return df, warnings, flagged
+    return df, warnings, int(flagged_rows.sum())
 
 # ── Main ingest ────────────────────────────────────────────────────────────────
 
