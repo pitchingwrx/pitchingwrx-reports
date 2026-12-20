@@ -34,6 +34,10 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+# Pitch Design Report generator (in-app editor): setup / build / reword / notes_to_bullets / pdf, staff only.
+from pitch_design.api import router as pitch_design_router
+app.include_router(pitch_design_router)
+
 @app.get("/health")
 def health():
     return {"status": "ok"}
