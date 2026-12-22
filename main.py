@@ -37,6 +37,9 @@ app.add_middleware(
 # Pitch Design Report generator (in-app editor): setup / build / reword / notes_to_bullets / pdf, staff only.
 from pitch_design.api import router as pitch_design_router
 app.include_router(pitch_design_router)
+# Coach Talk: a dictated note about a player -> proposed changes for the coach to approve, staff only.
+from coach_talk import router as coach_talk_router
+app.include_router(coach_talk_router)
 
 @app.get("/health")
 def health():
