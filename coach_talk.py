@@ -13,11 +13,11 @@ import os, re, traceback
 from fastapi import APIRouter, Body, Depends
 from fastapi.responses import JSONResponse
 
+from ai_model import ask_tool
 from auth import require_staff
 
 router = APIRouter(prefix='/coach_talk', dependencies=[Depends(require_staff)])
 
-MODEL = "claude-sonnet-4-5-20250929"          # same model id as the nutrition scan and the pitch-design writer
 GROUPS = {'plyo': 'Arm activation / plyo', 'medball': 'Med ball', 'catchplay': 'Catch play', 'mound': 'Pre-bullpen mound work', 'pt': 'Physical therapy'}
 ACTIONS = ('add', 'replace', 'remove')
 MAX_TEXT = 6000
@@ -148,12 +148,10 @@ def ask_model(prompt):
     if _client is None:
         from anthropic import Anthropic
         _client = Anthropic(api_key=os.environ["ANTHROPIC_API_KEY"])
-    resp = _client.messages.create(model=MODEL, max_tokens=2500, tools=[TOOL], tool_choice={"type": "tool", "name": TOOL["name"]},
-                                   messages=[{"role": "user", "content": prompt}], extra_body={"temperature": 0})
-    for b in resp.content:
-        if getattr(b, "type", None) == "tool_use" and b.name == TOOL["name"]:
-            return b.input
-    raise RuntimeError("no answer from the helper")
+    out = ask_tool(_client, TOOL, prompt, 3000)
+    if out is None:
+        raise RuntimeError("no answer from the helper")
+    return out
 
 
 def _lists(v):

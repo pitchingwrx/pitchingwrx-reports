@@ -8,9 +8,10 @@ said). Anything else is retried once, then refused, so a number can never be inv
 """
 import json, os
 
+from ai_model import ask_tool
+
 from .textgen import nums_in
 
-MODEL = "claude-sonnet-4-5-20250929"          # same model id as the live nutrition scan (verified working there)
 _client = None
 
 STYLE = """House style for PitchingWRX pitch reports (athletes and coaches read these):
@@ -31,15 +32,10 @@ def _get_client():
 
 
 def _call(tool, prompt, max_tokens=600):
-    resp = _get_client().messages.create(
-        model=MODEL, max_tokens=max_tokens, tools=[tool], tool_choice={"type": "tool", "name": tool["name"]},
-        messages=[{"role": "user", "content": prompt}],
-        extra_body={"temperature": 0.4},
-    )
-    for block in resp.content:
-        if getattr(block, "type", None) == "tool_use" and block.name == tool["name"]:
-            return block.input
-    raise RuntimeError("no answer from the writer")
+    out = ask_tool(_get_client(), tool, prompt, max_tokens)
+    if out is None:
+        raise RuntimeError("no answer from the writer")
+    return out
 
 
 def extra_numbers(new_text, allowed):

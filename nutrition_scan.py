@@ -27,9 +27,10 @@ never the raw prompt.
 Model choice: Sonnet, not Haiku. Reading a label is narrow OCR-style extraction (Haiku was
 right for that alone), but estimating a plate of food needs real reasoning -- identifying
 multiple distinct items, judging portion size off visual cues (plate/utensil scale), and
-combining that into a calorie/macro estimate. Forced tool-use gets a reliable JSON shape back
+combining that into a calorie/macro estimate. Tool use (ai_model.py) gets a reliable JSON shape back
 either way, instead of parsing free-text.
 """
+from ai_model import ask_tool
 import os
 import io
 import base64
@@ -209,43 +210,21 @@ def scan_nutrition_photo(raw_bytes, context=None, mode=None):
         # Capped short -- this is meant to be a venue/brand name, not free-form text; also
         # keeps a pathologically long input from bloating the prompt.
         prompt_text += _CONTEXT_ADDENDUM.format(context=context.strip()[:100])
-    resp = client.messages.create(
-        model="claude-sonnet-4-5-20250929",
-        max_tokens=1024,
-        tools=[NUTRITION_SCAN_TOOL],
-        tool_choice={"type": "tool", "name": "record_nutrition_scan"},
-        messages=[{
-            "role": "user",
-            "content": [
-                {"type": "image", "source": {"type": "base64", "media_type": media_type, "data": image_b64}},
-                {"type": "text", "text": prompt_text},
-            ],
-        }],
-        # temperature isn't a named param on this SDK version's messages.create() (confirmed by
-        # inspecting the real method signature -- a prior attempt passing it as a bare kwarg
-        # broke every call with a TypeError). extra_body is the SDK's documented escape hatch
-        # for request-body fields it doesn't model directly, and IS accepted here. Classification
-        # was verified to genuinely vary across repeated calls on the identical borderline photo
-        # (sealed candy wrapper) at the default temperature -- pinned to 0 since this is
-        # classify-and-extract, not creative generation, and should give the same photo the
-        # same answer.
-        extra_body={"temperature": 0},
-    )
-    for block in resp.content:
-        if getattr(block, "type", None) == "tool_use" and block.name == "record_nutrition_scan":
-            data = block.input
-            if data.get("photo_type") not in ("label", "product", "food"):
-                return None
-            return {
-                "photo_type": data.get("photo_type"),
-                "name": data.get("food_name"),
-                "items_desc": data.get("items_desc"),
-                "serving_desc": data.get("serving_desc"),
-                "calories": data.get("calories"),
-                "calories_low": data.get("calories_low"),
-                "calories_high": data.get("calories_high"),
-                "protein_g": data.get("protein_g"),
-                "carb_g": data.get("carb_g"),
-                "fat_g": data.get("fat_g"),
-            }
-    return None
+    data = ask_tool(client, NUTRITION_SCAN_TOOL, [
+        {"type": "image", "source": {"type": "base64", "media_type": media_type, "data": image_b64}},
+        {"type": "text", "text": prompt_text},
+    ], 1500)
+    if not data or data.get("photo_type") not in ("label", "product", "food"):
+        return None
+    return {
+        "photo_type": data.get("photo_type"),
+        "name": data.get("food_name"),
+        "items_desc": data.get("items_desc"),
+        "serving_desc": data.get("serving_desc"),
+        "calories": data.get("calories"),
+        "calories_low": data.get("calories_low"),
+        "calories_high": data.get("calories_high"),
+        "protein_g": data.get("protein_g"),
+        "carb_g": data.get("carb_g"),
+        "fat_g": data.get("fat_g"),
+    }
